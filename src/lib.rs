@@ -19,6 +19,8 @@
 //! Windows builds without notice. Treat this crate as best effort, only Microsoft & friends know
 //! how stable this really is.
 
+#![cfg(target_os = "windows")]
+
 mod messages;
 mod option;
 mod utils;

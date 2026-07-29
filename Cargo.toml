@@ -15,7 +15,7 @@ categories = ["external-ffi-bindings", "os::windows-apis", "no-std"]
 [features]
 default = ["log"]
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 arbitrary-int = "2.1.1"
 bitbybit = "2.0.0"
 log = { version = "0.4.33", optional = true }
