@@ -45,7 +45,7 @@ use windows::Win32::System::Ioctl::{
 use windows::core::{Owned, w};
 
 /// Handle to the `ipt.sys` device, and the entry point for every operation in this crate.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Ipt {
     ipt_handle: Owned<HANDLE>,
 }
@@ -406,9 +406,8 @@ impl Ipt {
     }
 }
 
-/// Output buffer for [`Ipt::get_trace_buffer`]: an 8-byte-aligned byte buffer sized to hold a
-/// `GetTraceBuffer` (opcode 2) response. Iterate the per-thread records it holds with
-/// [`TraceBuffer::iter`].
+/// Output buffer for [`Ipt::get_trace_buffer`] sized to hold a `GetTraceBuffer` response.
+/// Iterate the per-thread records it holds with [`TraceBuffer::iter`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct TraceBuffer {
     inner: Vec<u8>,
