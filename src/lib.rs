@@ -32,8 +32,8 @@ use crate::messages::{
 use crate::utils::ctl_code;
 use core::mem::MaybeUninit;
 pub use messages::{AddressFilterMode, AddressFilterRangeResponse, NUM_TRIES_UNLIMITED};
-pub use option::IptOption;
-use windows::Win32::Foundation::HANDLE;
+pub use option::{IptOption, RingFilter, TimingMode, TraceMode};
+use windows::Win32::Foundation::{ERROR_INVALID_DATA, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN,
     FILE_GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING,
@@ -42,7 +42,7 @@ use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
     FILE_ANY_ACCESS, FILE_DEVICE_UNKNOWN, METHOD_BUFFERED, METHOD_OUT_DIRECT,
 };
-use windows::core::{Owned, w};
+use windows::core::{Error, Owned, w};
 
 /// Handle to the `ipt.sys` device, and the entry point for every operation in this crate.
 #[derive(Debug, PartialEq, Eq)]
@@ -253,8 +253,14 @@ impl Ipt {
         Ok(unsafe { response.pause_state.previously_paused } != 0)
     }
 
-    /// The [`IptOption`] `process_handle` was started with, or an all-zero value if it isn't
-    /// currently being traced. An echo of the start-time configuration, not a live status query.
+    /// The [`IptOption`] `process_handle` was started with. An echo of the start-time
+    /// configuration, not a live status query.
+    ///
+    /// # Errors
+    /// A process that isn't currently being traced fails the call itself with
+    /// `STATUS_UNSUCCESSFUL`: the driver only writes the option word once it has found a live
+    /// process context. `ERROR_INVALID_DATA` means the driver reported success but returned a word
+    /// this crate cannot decode, which would mean its layout has drifted.
     pub fn query_process_trace_configuration(
         &self,
         process_handle: HANDLE,
@@ -262,7 +268,13 @@ impl Ipt {
         let request = Request::query_process_trace_configuration(process_handle);
         let (response, response_size) = self.send_ioctl(METHOD_BUFFERED, &request)?;
         debug_assert_eq!(response_size as usize, size_of::<Response>());
-        Ok(unsafe { response.trace_config.ipt_option })
+        let raw = unsafe { response.trace_config.ipt_option };
+        IptOption::try_from(raw).map_err(|_| {
+            Error::new(
+                ERROR_INVALID_DATA.to_hresult(),
+                "driver returned an option word that does not decode into an IptOption",
+            )
+        })
     }
 
     /// Non-zero while system-wide tracing ([`Ipt::set_system_wide_tracing_option`] or the ETW path)

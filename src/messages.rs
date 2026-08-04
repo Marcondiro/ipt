@@ -10,6 +10,7 @@
 //! string) that cannot live in a fixed-size struct — see [`SetPerImageTracingOption::raw_request`].
 
 use crate::IptOption;
+use crate::option::IptOptionRaw;
 use core::slice;
 use windows::Win32::Foundation::HANDLE;
 
@@ -355,15 +356,15 @@ pub struct TraceRecordHeader {
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 struct SetSystemWideTracingOption {
-    ipt_option: IptOption,
+    ipt_option: IptOptionRaw,
     num_tries: u32,
     ttl_seconds: u32,
 }
 
 impl SetSystemWideTracingOption {
-    pub const fn new(ipt_option: IptOption, num_tries: u32, ttl_seconds: u32) -> Self {
+    pub fn new(ipt_option: IptOption, num_tries: u32, ttl_seconds: u32) -> Self {
         Self {
-            ipt_option,
+            ipt_option: ipt_option.into(),
             num_tries,
             ttl_seconds,
         }
@@ -378,8 +379,8 @@ impl SetSystemWideTracingOption {
 #[repr(C, packed(4))]
 #[derive(Debug, Clone, Copy)]
 pub struct SetPerImageTracingOption {
-    /// `ring_filter` must be one of the per-image values (like [`IptOption::RING_FILTER_USER`]).
-    ipt_option: IptOption,
+    /// `ring_filter` must be one of the per-image values (like [`crate::RingFilter::User`]).
+    ipt_option: IptOptionRaw,
     num_tries: u32,
     ttl_seconds: u32,
     /// Byte length of the image name that follows the header. Must be even and non-zero.
@@ -415,7 +416,7 @@ impl SetPerImageTracingOption {
             .unwrap_or(0);
 
         let request_payload = Self {
-            ipt_option,
+            ipt_option: ipt_option.into(),
             num_tries,
             ttl_seconds,
             image_name_length,
@@ -451,14 +452,14 @@ impl SetPerImageTracingOption {
 #[derive(Debug, Clone, Copy)]
 struct StartProcessTrace {
     process_handle: HANDLE,
-    ipt_option: IptOption,
+    ipt_option: IptOptionRaw,
 }
 
 impl StartProcessTrace {
-    pub const fn new(process_handle: HANDLE, ipt_option: IptOption) -> Self {
+    pub fn new(process_handle: HANDLE, ipt_option: IptOption) -> Self {
         Self {
             process_handle,
-            ipt_option,
+            ipt_option: ipt_option.into(),
         }
     }
 }
@@ -468,19 +469,15 @@ impl StartProcessTrace {
 struct StartProcessTraceEx {
     process_handle: HANDLE,
     trace_file_handle: HANDLE,
-    ipt_option: IptOption,
+    ipt_option: IptOptionRaw,
 }
 
 impl StartProcessTraceEx {
-    pub const fn new(
-        process_handle: HANDLE,
-        trace_file_handle: HANDLE,
-        ipt_option: IptOption,
-    ) -> Self {
+    pub fn new(process_handle: HANDLE, trace_file_handle: HANDLE, ipt_option: IptOption) -> Self {
         Self {
             process_handle,
             trace_file_handle,
-            ipt_option,
+            ipt_option: ipt_option.into(),
         }
     }
 }
@@ -500,7 +497,7 @@ pub struct PreviouslyPausedResponse {
 pub struct IptOptionResponse {
     /// The exact value the process was started with, or an all-zero [`IptOption`] if it is not
     /// currently being traced.
-    pub ipt_option: IptOption,
+    pub ipt_option: IptOptionRaw,
 }
 
 #[repr(C)]
@@ -645,7 +642,8 @@ mod tests {
     fn set_per_image_tracing_option_write_request() {
         let image_name: [u16; 3] = [b'a' as u16, b'b' as u16, b'c' as u16];
         let second_string: [u16; 2] = [b'x' as u16, b'y' as u16];
-        let ipt_option = IptOption::new_with_raw_value(0x1122_3344_5566_7788);
+        let ipt_option = IptOption::default();
+        let raw_option = IptOptionRaw::from(ipt_option).raw_value();
 
         let out = SetPerImageTracingOption::raw_request(
             ipt_option,
@@ -663,7 +661,7 @@ mod tests {
         assert_eq!(u32::from_ne_bytes(out[12..16].try_into().unwrap()), 0); // reserved
         assert_eq!(
             u64::from_ne_bytes(out[16..24].try_into().unwrap()),
-            0x1122_3344_5566_7788
+            raw_option
         );
         assert_eq!(
             u32::from_ne_bytes(out[24..28].try_into().unwrap()),
