@@ -221,8 +221,6 @@ pub struct IptOptionRaw {
     pub cyc_thresh: u4,
     #[bits(16..=19, rw)]
     pub buffer_size_exp: u4,
-    /// Reserved when tracing by process/thread handle (must be `0` for a
-    /// direct `StartProcessTraceEx` (opcode 16) buffer/file-mode start).
     #[bits(20..=22, rw)]
     pub match_settings: u3,
     #[bit(23, rw)]
@@ -248,34 +246,19 @@ impl From<IptOption> for IptOptionRaw {
     }
 }
 
-/// The option word read back from the driver did not decode into a valid [`IptOption`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidIptOption;
-
-impl core::fmt::Display for InvalidIptOption {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("option word does not decode into a valid IptOption")
-    }
-}
-
-impl core::error::Error for InvalidIptOption {}
-
 impl TryFrom<IptOptionRaw> for IptOption {
-    type Error = InvalidIptOption;
+    type Error = ();
 
     fn try_from(value: IptOptionRaw) -> Result<Self, Self::Error> {
         Ok(IptOption {
-            trace_mode: TraceMode::from_repr(value.trace_mode().value()).ok_or(InvalidIptOption)?,
-            timing_mode: TimingMode::from_repr(value.timing_mode().value())
-                .ok_or(InvalidIptOption)?,
+            trace_mode: TraceMode::from_repr(value.trace_mode().value()).ok_or(())?,
+            timing_mode: TimingMode::from_repr(value.timing_mode().value()).ok_or(())?,
             mtc_freq: value.mtc_freq().value(),
             cyc_thresh: value.cyc_thresh().value(),
             buffer_size_exp: value.buffer_size_exp().value(),
-            match_settings: MatchSettings::from_repr(value.match_settings().value())
-                .ok_or(InvalidIptOption)?,
+            match_settings: MatchSettings::from_repr(value.match_settings().value()).ok_or(())?,
             inherit_to_children: value.inherit_to_children(),
-            ring_filter: RingFilter::from_repr(value.ring_filter().value())
-                .ok_or(InvalidIptOption)?,
+            ring_filter: RingFilter::from_repr(value.ring_filter().value()).ok_or(())?,
         })
     }
 }
@@ -342,18 +325,15 @@ mod tests {
         // trace_mode 0 — rejected by the driver's own `CheckIptOption`, so no option word it
         // hands back should ever carry it.
         let zeroed = IptOptionRaw::new_with_raw_value(0);
-        assert_eq!(IptOption::try_from(zeroed), Err(InvalidIptOption));
+        assert_eq!(IptOption::try_from(zeroed), Err(()));
 
         let bad_ring_filter = IptOptionRaw::from(IptOption::default()).with_ring_filter(u4::new(6));
-        assert_eq!(IptOption::try_from(bad_ring_filter), Err(InvalidIptOption));
+        assert_eq!(IptOption::try_from(bad_ring_filter), Err(()));
 
         // 2 and 4..=7 are accepted by a buffer-mode start but the driver never acts on them.
         let inert_match_settings =
             IptOptionRaw::from(IptOption::default()).with_match_settings(u3::new(2));
-        assert_eq!(
-            IptOption::try_from(inert_match_settings),
-            Err(InvalidIptOption)
-        );
+        assert_eq!(IptOption::try_from(inert_match_settings), Err(()));
     }
 
     #[test]
