@@ -11,8 +11,8 @@ use bitbybit::bitfield;
 /// This type performs no validation of its own — the driver is the
 /// authority on which combinations are legal (see the field docs below for
 /// what it currently enforces).
-#[bitfield(u64)]
-#[derive(Debug)]
+#[bitfield(u64, default=0x8_0001)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct IptOption {
     /// Output channel for captured trace data. Must be
     /// [`IptOption::TRACE_MODE_BUFFER`] or [`IptOption::TRACE_MODE_FILE`];
@@ -102,21 +102,25 @@ impl IptOption {
     pub const RING_FILTER_KERNEL_USER_SYSTEM_WIDE: u4 = u4::new(5);
 }
 
-impl Default for IptOption {
-    fn default() -> Self {
-        Self::builder()
-            .with_trace_mode(Self::TRACE_MODE_BUFFER)
-            .with_timing_mode(Self::TIMING_MODE_OFF)
-            .with_buffer_size_exp(u4::new(8))
-            .with_inherit_to_children(false)
-            .with_ring_filter(Self::RING_FILTER_USER)
-            .value
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default() {
+        let built = IptOption::builder()
+            .with_trace_mode(IptOption::TRACE_MODE_BUFFER)
+            .with_timing_mode(IptOption::TIMING_MODE_OFF)
+            .with_mtc_freq(u4::new(0))
+            .with_cyc_thresh(u4::new(0))
+            .with_buffer_size_exp(u4::new(8))
+            .with_match_settings(u3::new(0))
+            .with_inherit_to_children(false)
+            .with_ring_filter(IptOption::RING_FILTER_USER)
+            .build();
+        let default = IptOption::default();
+        assert_eq!(built, default);
+    }
 
     #[test]
     fn size_matches_msr_width() {
@@ -125,7 +129,7 @@ mod tests {
 
     #[test]
     fn field_round_trip() {
-        let opt = IptOption::new_with_raw_value(0)
+        let opt = IptOption::default()
             .with_trace_mode(IptOption::TRACE_MODE_BUFFER)
             .with_buffer_size_exp(u4::new(12))
             .with_ring_filter(IptOption::RING_FILTER_USER)
