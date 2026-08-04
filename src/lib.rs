@@ -32,7 +32,7 @@ use crate::messages::{
 use crate::utils::ctl_code;
 use core::mem::MaybeUninit;
 pub use messages::{AddressFilterMode, AddressFilterRangeResponse, NUM_TRIES_UNLIMITED};
-pub use option::{IptOption, RingFilter, TimingMode, TraceMode};
+pub use option::{IptOption, MatchSettings, RingFilter, TimingMode, TraceMode};
 use windows::Win32::Foundation::{ERROR_INVALID_DATA, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN,
@@ -196,8 +196,7 @@ impl Ipt {
 
     /// Starts tracing `process_handle` (or the `-1` pseudo-handle for the current process) into the
     /// driver-managed in-memory buffer(s), retrievable via [`Ipt::get_trace_buffer_size`]/
-    /// [`Ipt::get_trace_buffer`]. Requires `ipt_option.trace_mode()` to be
-    /// [`IptOption::TRACE_MODE_BUFFER`].
+    /// [`Ipt::get_trace_buffer`]. Requires `ipt_option`'s trace mode to be [`TraceMode::Buffer`].
     pub fn start_process_trace(
         &self,
         process_handle: HANDLE,
@@ -210,12 +209,11 @@ impl Ipt {
 
     /// General form of [`Ipt::start_process_trace`] (`process_handle` also accepts the `-1`
     /// pseudo-handle): also supports file mode
-    /// (`ipt_option.trace_mode() ==` [`IptOption::TRACE_MODE_FILE`]), continuously flushing to
-    /// `trace_file_handle` instead of the in-memory buffer. `trace_file_handle` is ignored in
-    /// buffer mode; in file mode it must be an already-open, write-capable file handle, and
-    /// `ipt_option` must additionally have `ring_filter()` set to exactly
-    /// [`IptOption::RING_FILTER_KERNEL_USER`], `match_settings()` clear, and a non-zero
-    /// `buffer_size_exp()`.
+    /// ([`TraceMode::File`]), continuously flushing to `trace_file_handle` instead of the in-memory
+    /// buffer. `trace_file_handle` is ignored in buffer mode; in file mode it must be an
+    /// already-open, write-capable file handle, and `ipt_option` must additionally have its ring
+    /// filter set to exactly [`RingFilter::KernelUser`], match settings left at
+    /// [`MatchSettings::None`], `inherit_to_children` unset, and a non-zero buffer size exponent.
     pub fn start_process_trace_ex(
         &self,
         process_handle: HANDLE,

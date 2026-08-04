@@ -19,7 +19,7 @@ pub struct IptOption {
     mtc_freq: u8,
     cyc_thresh: u8,
     buffer_size_exp: u8,
-    // todo: match_settings
+    match_settings: MatchSettings,
     inherit_to_children: bool,
     /// Controls `IA32_RTIT_CTL.OS`/`.User`. There are two parallel encodings depending on
     /// which API surface is setting it: using the wrong half for the wrong opcode is rejected.
@@ -30,13 +30,14 @@ pub struct IptOption {
 impl Default for IptOption {
     fn default() -> Self {
         IptOption {
-            trace_mode: TraceMode::Buffer,
-            timing_mode: TimingMode::Off,
+            trace_mode: TraceMode::default(),
+            timing_mode: TimingMode::default(),
             mtc_freq: 0,
             cyc_thresh: 0,
             buffer_size_exp: 8,
+            match_settings: MatchSettings::default(),
             inherit_to_children: false,
-            ring_filter: RingFilter::User,
+            ring_filter: RingFilter::default(),
         }
     }
 }
@@ -96,6 +97,15 @@ impl IptOption {
         Some(self)
     }
 
+    /// Which identity auto-started traces are grouped under. Only meaningful for
+    /// [`Ipt::set_per_image_tracing_option`](crate::Ipt::set_per_image_tracing_option) and
+    /// [`Ipt::set_system_wide_tracing_option`](crate::Ipt::set_system_wide_tracing_option); see
+    /// [`MatchSettings`].
+    pub const fn match_settings(mut self, match_settings: MatchSettings) -> Self {
+        self.match_settings = match_settings;
+        self
+    }
+
     /// If set, a process started with this option causes child processes it creates to
     /// automatically start tracing with the same option value, bypassing the per-image IFEO
     /// registry lookup.
@@ -116,11 +126,13 @@ impl IptOption {
 const MAX_U4: u8 = u4::MAX.value();
 
 /// Where captured trace data is written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, FromRepr)]
+#[non_exhaustive]
 #[repr(u8)]
 pub enum TraceMode {
     /// Capture into the driver-managed in-memory `ToPA` buffer(s), retrievable via
     /// `GetTraceBufferSize`/`GetTraceBuffer`
+    #[default]
     Buffer = 1,
     /// Continuously flush each thread's buffer straight to a caller-supplied file
     /// (`StartProcessTraceEx` only). Not retrievable via the buffer-mode opcodes.
@@ -128,10 +140,12 @@ pub enum TraceMode {
 }
 
 /// Which extra timing packets are generated beyond the default TSC packets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, FromRepr)]
+#[non_exhaustive]
 #[repr(u8)]
 pub enum TimingMode {
     /// No extra timing packets beyond default TSC.
+    #[default]
     Off = 0,
     /// MTC packets enabled.
     Mtc = 1,
@@ -139,14 +153,46 @@ pub enum TimingMode {
     MtcCyc = 2,
 }
 
+/// Which identity the driver groups auto-started traces under.
+///
+/// When an image's IFEO entry makes the driver start tracing a newly created process, a non-`None`
+/// value registers that process in a global *session* keyed by the chosen string. The driver
+/// consults those sessions before the registry, so every later process matching the same key is
+/// traced with the same option word without needing its own IFEO entry. It is the sibling-wise
+/// counterpart of `inherit_to_children`, which spreads a configuration down a parent/child lineage
+/// instead.
+///
+/// Only meaningful on the registry-backed paths
+/// ([`Ipt::set_per_image_tracing_option`](crate::Ipt::set_per_image_tracing_option),
+/// [`Ipt::set_system_wide_tracing_option`](crate::Ipt::set_system_wide_tracing_option)). A live
+/// start by handle never builds a session key: file mode rejects a non-`None` value outright, and
+/// buffer mode stores it but never acts on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, FromRepr)]
+#[non_exhaustive]
+#[repr(u8)]
+pub enum MatchSettings {
+    /// No grouping: the configuration applies only to the process it started with.
+    #[default]
+    None = 0,
+    /// Key sessions by the full image file name.
+    ImageName = 1,
+    /// Key sessions by the package identity full name (`RtlQueryPackageIdentity`). Reachable only
+    /// for a packaged app, whose IFEO entry lives under a package-family subkey — the
+    /// `second_string` of
+    /// [`Ipt::set_per_image_tracing_option`](crate::Ipt::set_per_image_tracing_option).
+    PackageIdentity = 3,
+}
+
 /// Which privilege rings are traced (`IA32_RTIT_CTL.OS`/`.User`). Two parallel encodings exist
 /// depending on which API surface consumes the option; using the wrong half for the wrong opcode
 /// is rejected by the driver.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, FromRepr)]
+#[non_exhaustive]
 #[repr(u8)]
 pub enum RingFilter {
     /// User-mode only. Valid for `SetPerImageTracingOption` (opcode 4) and live per-process start
     /// (`StartProcessTrace`/`StartProcessTraceEx`, opcodes 5/16).
+    #[default]
     User = 0,
     /// Kernel-mode only (per-image/live-start encoding). Requires `SeDebugPrivilege`.
     Kernel = 1,
@@ -157,8 +203,7 @@ pub enum RingFilter {
     UserSystemWide = 3,
     /// Kernel-mode only (system-wide encoding). Requires `SeDebugPrivilege`.
     KernelSystemWide = 4,
-    /// [`Self::ring_filter`]: kernel and user mode (system-wide encoding).
-    /// Requires `SeDebugPrivilege`.
+    /// Kernel and user mode (system-wide encoding). Requires `SeDebugPrivilege`.
     KernelUserSystemWide = 5,
 }
 
@@ -196,8 +241,7 @@ impl From<IptOption> for IptOptionRaw {
             .with_mtc_freq(u4::new(value.mtc_freq))
             .with_cyc_thresh(u4::new(value.cyc_thresh))
             .with_buffer_size_exp(u4::new(value.buffer_size_exp))
-            // todo
-            .with_match_settings(u3::new(0))
+            .with_match_settings(u3::new(value.match_settings as u8))
             .with_inherit_to_children(value.inherit_to_children)
             .with_ring_filter(u4::new(value.ring_filter as u8))
             .build()
@@ -227,6 +271,8 @@ impl TryFrom<IptOptionRaw> for IptOption {
             mtc_freq: value.mtc_freq().value(),
             cyc_thresh: value.cyc_thresh().value(),
             buffer_size_exp: value.buffer_size_exp().value(),
+            match_settings: MatchSettings::from_repr(value.match_settings().value())
+                .ok_or(InvalidIptOption)?,
             inherit_to_children: value.inherit_to_children(),
             ring_filter: RingFilter::from_repr(value.ring_filter().value())
                 .ok_or(InvalidIptOption)?,
@@ -261,6 +307,7 @@ mod tests {
             .unwrap()
             .buffer_size_exp(12)
             .unwrap()
+            .match_settings(MatchSettings::PackageIdentity)
             .inherit_to_children(true)
             .ring_filter(RingFilter::KernelUser);
 
@@ -270,6 +317,10 @@ mod tests {
         assert_eq!(raw.mtc_freq(), u4::new(3));
         assert_eq!(raw.cyc_thresh(), u4::new(15));
         assert_eq!(raw.buffer_size_exp(), u4::new(12));
+        assert_eq!(
+            raw.match_settings(),
+            u3::new(MatchSettings::PackageIdentity as u8)
+        );
         assert!(raw.inherit_to_children());
         assert_eq!(raw.ring_filter(), u4::new(RingFilter::KernelUser as u8));
     }
@@ -295,6 +346,14 @@ mod tests {
 
         let bad_ring_filter = IptOptionRaw::from(IptOption::default()).with_ring_filter(u4::new(6));
         assert_eq!(IptOption::try_from(bad_ring_filter), Err(InvalidIptOption));
+
+        // 2 and 4..=7 are accepted by a buffer-mode start but the driver never acts on them.
+        let inert_match_settings =
+            IptOptionRaw::from(IptOption::default()).with_match_settings(u3::new(2));
+        assert_eq!(
+            IptOption::try_from(inert_match_settings),
+            Err(InvalidIptOption)
+        );
     }
 
     #[test]
