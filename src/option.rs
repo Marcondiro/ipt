@@ -44,12 +44,14 @@ impl Default for IptOption {
 
 impl IptOption {
     /// Output channel for captured trace data.
+    #[must_use]
     pub const fn trace_mode(mut self, trace_mode: TraceMode) -> Self {
         self.trace_mode = trace_mode;
         self
     }
 
     /// Which extra timing packets are generated beyond the default TSC packets.
+    #[must_use]
     pub const fn timing_mode(mut self, timing_mode: TimingMode) -> Self {
         self.timing_mode = timing_mode;
         self
@@ -61,6 +63,7 @@ impl IptOption {
     /// Returns [`None`] if `mtc_freq` does not fit in the 4 bits the option word reserves for it.
     /// A value that fits here may still be rejected by the driver if the CPU does not advertise it
     /// as legal (`CPUID.14H.1:EAX[31:16]` bitmap).
+    #[must_use]
     pub const fn mtc_freq(mut self, mtc_freq: u8) -> Option<Self> {
         if mtc_freq > MAX_U4 {
             return None;
@@ -75,6 +78,7 @@ impl IptOption {
     /// Returns [`None`] if `cyc_thresh` does not fit in the 4 bits the option word reserves for it.
     /// A value that fits here may still be rejected by the driver if the CPU does not advertise it
     /// as legal (`CPUID.14H.1:EBX[15:0]` bitmap).
+    #[must_use]
     pub const fn cyc_thresh(mut self, cyc_thresh: u8) -> Option<Self> {
         if cyc_thresh > MAX_U4 {
             return None;
@@ -89,6 +93,7 @@ impl IptOption {
     /// for it, i.e. if it is greater than `15` (128 MiB). Must be non-zero for
     /// [`TraceMode::File`]; under Hyper-V without PT passthrough, values above `8` (1 MiB) make the
     /// start call fail.
+    #[must_use]
     pub const fn buffer_size_exp(mut self, buffer_size_exp: u8) -> Option<Self> {
         if buffer_size_exp > MAX_U4 {
             return None;
@@ -101,6 +106,7 @@ impl IptOption {
     /// [`Ipt::set_per_image_tracing_option`](crate::Ipt::set_per_image_tracing_option) and
     /// [`Ipt::set_system_wide_tracing_option`](crate::Ipt::set_system_wide_tracing_option); see
     /// [`MatchSettings`].
+    #[must_use]
     pub const fn match_settings(mut self, match_settings: MatchSettings) -> Self {
         self.match_settings = match_settings;
         self
@@ -109,6 +115,7 @@ impl IptOption {
     /// If set, a process started with this option causes child processes it creates to
     /// automatically start tracing with the same option value, bypassing the per-image IFEO
     /// registry lookup.
+    #[must_use]
     pub const fn inherit_to_children(mut self, inherit_to_children: bool) -> Self {
         self.inherit_to_children = inherit_to_children;
         self
@@ -116,6 +123,7 @@ impl IptOption {
 
     /// Controls `IA32_RTIT_CTL.OS`/`.User`. The encoding depends on which API surface consumes the
     /// option; kernel-inclusive values require `SeDebugPrivilege`.
+    #[must_use]
     pub const fn ring_filter(mut self, ring_filter: RingFilter) -> Self {
         self.ring_filter = ring_filter;
         self

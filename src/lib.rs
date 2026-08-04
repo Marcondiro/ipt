@@ -424,6 +424,12 @@ pub struct TraceBuffer {
 }
 
 impl TraceBuffer {
+    /// Construct a new empty [`TraceBuffer`]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { inner: Vec::new() }
+    }
+
     /// Allocates space for at least `capacity` bytes of trace data (size it with
     /// [`Ipt::get_trace_buffer_size`]).
     // use u64 for capacity to use the same data type as get_trace_buffer_size
@@ -432,6 +438,18 @@ impl TraceBuffer {
         Self {
             inner: Vec::with_capacity(capacity as usize),
         }
+    }
+
+    /// Bytes of trace data this buffer can hold without reallocating. This, not its current
+    /// contents, is what [`Ipt::get_trace_buffer`] fills.
+    #[must_use]
+    pub const fn capacity(&self) -> u64 {
+        self.inner.capacity() as u64
+    }
+
+    /// Grows the buffer to hold at least `capacity` more bytes than it currently holds.
+    pub fn reserve(&mut self, capacity: u64) {
+        self.inner.reserve(capacity as usize)
     }
 
     /// Iterates the per-thread `(header, raw Intel PT trace)`
@@ -479,6 +497,12 @@ impl<'a> Iterator for TraceBufferIter<'a> {
         self.i += header.payload_length as usize;
 
         Some((header, data))
+    }
+}
+
+impl Default for TraceBuffer {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
