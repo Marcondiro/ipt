@@ -45,16 +45,29 @@ impl Default for IptOption {
 impl IptOption {
     /// Output channel for captured trace data.
     #[must_use]
-    pub const fn trace_mode(mut self, trace_mode: TraceMode) -> Self {
+    pub const fn with_trace_mode(mut self, trace_mode: TraceMode) -> Self {
         self.trace_mode = trace_mode;
         self
     }
 
+    /// Output channel for captured trace data, see [`IptOption::with_trace_mode`].
+    #[must_use]
+    pub const fn trace_mode(&self) -> TraceMode {
+        self.trace_mode
+    }
+
     /// Which extra timing packets are generated beyond the default TSC packets.
     #[must_use]
-    pub const fn timing_mode(mut self, timing_mode: TimingMode) -> Self {
+    pub const fn with_timing_mode(mut self, timing_mode: TimingMode) -> Self {
         self.timing_mode = timing_mode;
         self
+    }
+
+    /// Which extra timing packets are generated beyond the default TSC packets, see
+    /// [`IptOption::with_timing_mode`].
+    #[must_use]
+    pub const fn timing_mode(&self) -> TimingMode {
+        self.timing_mode
     }
 
     /// `IA32_RTIT_CTL.MTCFreq` — periodicity of MTC packets. Meaningful only when the timing mode
@@ -64,12 +77,18 @@ impl IptOption {
     /// A value that fits here may still be rejected by the driver if the CPU does not advertise it
     /// as legal (`CPUID.14H.1:EAX[31:16]` bitmap).
     #[must_use]
-    pub const fn mtc_freq(mut self, mtc_freq: u8) -> Option<Self> {
+    pub const fn with_mtc_freq(mut self, mtc_freq: u8) -> Option<Self> {
         if mtc_freq > MAX_U4 {
             return None;
         }
         self.mtc_freq = mtc_freq;
         Some(self)
+    }
+
+    /// `IA32_RTIT_CTL.MTCFreq` — periodicity of MTC packets, see [`IptOption::with_mtc_freq`].
+    #[must_use]
+    pub const fn mtc_freq(&self) -> u8 {
+        self.mtc_freq
     }
 
     /// `IA32_RTIT_CTL.CycThresh` — CYC packet threshold. Meaningful only when the timing mode is
@@ -79,12 +98,18 @@ impl IptOption {
     /// A value that fits here may still be rejected by the driver if the CPU does not advertise it
     /// as legal (`CPUID.14H.1:EBX[15:0]` bitmap).
     #[must_use]
-    pub const fn cyc_thresh(mut self, cyc_thresh: u8) -> Option<Self> {
+    pub const fn with_cyc_thresh(mut self, cyc_thresh: u8) -> Option<Self> {
         if cyc_thresh > MAX_U4 {
             return None;
         }
         self.cyc_thresh = cyc_thresh;
         Some(self)
+    }
+
+    /// `IA32_RTIT_CTL.CycThresh` — CYC packet threshold, see [`IptOption::with_cyc_thresh`].
+    #[must_use]
+    pub const fn cyc_thresh(&self) -> u8 {
+        self.cyc_thresh
     }
 
     /// Trace (`ToPA`) buffer size, as `4 KiB << buffer_size_exp`.
@@ -94,7 +119,7 @@ impl IptOption {
     /// [`TraceMode::File`]; under Hyper-V without PT passthrough, values above `8` (1 MiB) make the
     /// start call fail.
     #[must_use]
-    pub const fn buffer_size_exp(mut self, buffer_size_exp: u8) -> Option<Self> {
+    pub const fn with_buffer_size_exp(mut self, buffer_size_exp: u8) -> Option<Self> {
         if buffer_size_exp > MAX_U4 {
             return None;
         }
@@ -102,31 +127,58 @@ impl IptOption {
         Some(self)
     }
 
+    /// Trace (`ToPA`) buffer size, as `4 KiB << buffer_size_exp`, see
+    /// [`IptOption::with_buffer_size_exp`].
+    #[must_use]
+    pub const fn buffer_size_exp(&self) -> u8 {
+        self.buffer_size_exp
+    }
+
     /// Which identity auto-started traces are grouped under. Only meaningful for
     /// [`Ipt::set_per_image_tracing_option`](crate::Ipt::set_per_image_tracing_option) and
     /// [`Ipt::set_system_wide_tracing_option`](crate::Ipt::set_system_wide_tracing_option); see
     /// [`MatchSettings`].
     #[must_use]
-    pub const fn match_settings(mut self, match_settings: MatchSettings) -> Self {
+    pub const fn with_match_settings(mut self, match_settings: MatchSettings) -> Self {
         self.match_settings = match_settings;
         self
+    }
+
+    /// Which identity auto-started traces are grouped under, see
+    /// [`IptOption::with_match_settings`].
+    #[must_use]
+    pub const fn match_settings(&self) -> MatchSettings {
+        self.match_settings
     }
 
     /// If set, a process started with this option causes child processes it creates to
     /// automatically start tracing with the same option value, bypassing the per-image IFEO
     /// registry lookup.
     #[must_use]
-    pub const fn inherit_to_children(mut self, inherit_to_children: bool) -> Self {
+    pub const fn with_inherit_to_children(mut self, inherit_to_children: bool) -> Self {
         self.inherit_to_children = inherit_to_children;
         self
+    }
+
+    /// Whether child processes automatically start tracing with this option, see
+    /// [`IptOption::with_inherit_to_children`].
+    #[must_use]
+    pub const fn inherit_to_children(&self) -> bool {
+        self.inherit_to_children
     }
 
     /// Controls `IA32_RTIT_CTL.OS`/`.User`. The encoding depends on which API surface consumes the
     /// option; kernel-inclusive values require `SeDebugPrivilege`.
     #[must_use]
-    pub const fn ring_filter(mut self, ring_filter: RingFilter) -> Self {
+    pub const fn with_ring_filter(mut self, ring_filter: RingFilter) -> Self {
         self.ring_filter = ring_filter;
         self
+    }
+
+    /// Which privilege rings are traced, see [`IptOption::with_ring_filter`].
+    #[must_use]
+    pub const fn ring_filter(&self) -> RingFilter {
+        self.ring_filter
     }
 }
 
@@ -290,17 +342,26 @@ mod tests {
     #[test]
     fn field_round_trip() {
         let opt = IptOption::default()
-            .trace_mode(TraceMode::File)
-            .timing_mode(TimingMode::MtcCyc)
-            .mtc_freq(3)
+            .with_trace_mode(TraceMode::File)
+            .with_timing_mode(TimingMode::MtcCyc)
+            .with_mtc_freq(3)
             .unwrap()
-            .cyc_thresh(15)
+            .with_cyc_thresh(15)
             .unwrap()
-            .buffer_size_exp(12)
+            .with_buffer_size_exp(12)
             .unwrap()
-            .match_settings(MatchSettings::PackageIdentity)
-            .inherit_to_children(true)
-            .ring_filter(RingFilter::KernelUser);
+            .with_match_settings(MatchSettings::PackageIdentity)
+            .with_inherit_to_children(true)
+            .with_ring_filter(RingFilter::KernelUser);
+
+        assert_eq!(opt.trace_mode(), TraceMode::File);
+        assert_eq!(opt.timing_mode(), TimingMode::MtcCyc);
+        assert_eq!(opt.mtc_freq(), 3);
+        assert_eq!(opt.cyc_thresh(), 15);
+        assert_eq!(opt.buffer_size_exp(), 12);
+        assert_eq!(opt.match_settings(), MatchSettings::PackageIdentity);
+        assert!(opt.inherit_to_children());
+        assert_eq!(opt.ring_filter(), RingFilter::KernelUser);
 
         let raw: IptOptionRaw = opt.into();
         assert_eq!(raw.trace_mode(), u4::new(TraceMode::File as u8));
@@ -319,11 +380,11 @@ mod tests {
     #[test]
     fn raw_round_trip() {
         let opt = IptOption::default()
-            .trace_mode(TraceMode::File)
-            .timing_mode(TimingMode::MtcCyc)
-            .mtc_freq(3)
+            .with_trace_mode(TraceMode::File)
+            .with_timing_mode(TimingMode::MtcCyc)
+            .with_mtc_freq(3)
             .unwrap()
-            .ring_filter(RingFilter::KernelUserSystemWide);
+            .with_ring_filter(RingFilter::KernelUserSystemWide);
 
         assert_eq!(IptOption::try_from(IptOptionRaw::from(opt)), Ok(opt));
     }
@@ -346,12 +407,12 @@ mod tests {
 
     #[test]
     fn u8_setters_reject_out_of_range() {
-        assert!(IptOption::default().mtc_freq(16).is_none());
-        assert!(IptOption::default().cyc_thresh(16).is_none());
-        assert!(IptOption::default().buffer_size_exp(16).is_none());
+        assert!(IptOption::default().with_mtc_freq(16).is_none());
+        assert!(IptOption::default().with_cyc_thresh(16).is_none());
+        assert!(IptOption::default().with_buffer_size_exp(16).is_none());
 
-        assert!(IptOption::default().mtc_freq(15).is_some());
-        assert!(IptOption::default().cyc_thresh(15).is_some());
-        assert!(IptOption::default().buffer_size_exp(15).is_some());
+        assert!(IptOption::default().with_mtc_freq(15).is_some());
+        assert!(IptOption::default().with_cyc_thresh(15).is_some());
+        assert!(IptOption::default().with_buffer_size_exp(15).is_some());
     }
 }
