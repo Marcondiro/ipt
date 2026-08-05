@@ -19,7 +19,6 @@ default = ["log"]
 arbitrary-int = "2.1.1"
 bitbybit = "2.0.0"
 log = { version = "0.4.33", optional = true }
-strum = { version = "0.28.0", features = ["derive"] }
 windows = { version = "0.62.2", features = [
   "Win32_System_IO",
   "Win32_System_Ioctl",

@@ -336,6 +336,7 @@ impl GetTraceResponseHeader {
 /// `payload_length` bytes of raw Intel PT packets for that thread.
 #[repr(C, packed(4))]
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct TraceRecordHeader {
     /// ID of the thread this record's packets came from.
     pub thread_id: u64,
@@ -350,7 +351,6 @@ pub struct TraceRecordHeader {
     pub output_offset: u32,
     /// Size in bytes of the buffer for PT packets immediately following this header.
     pub payload_length: u32,
-    _private: (),
 }
 
 #[repr(C)]
@@ -495,8 +495,9 @@ pub struct PreviouslyPausedResponse {
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct IptOptionResponse {
-    /// The exact value the process was started with, or an all-zero [`IptOption`] if it is not
-    /// currently being traced.
+    /// The exact option word the process was started with. Only written once the driver has found
+    /// a live process context: a process that is not currently being traced fails the call itself
+    /// with `STATUS_UNSUCCESSFUL` instead.
     pub ipt_option: IptOptionRaw,
 }
 

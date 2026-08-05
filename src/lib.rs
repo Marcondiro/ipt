@@ -27,11 +27,12 @@ mod utils;
 
 use crate::messages::{
     GetTraceResponseHeader, Request, Response, SetPerImageTracingOption, TRACE_VERSION,
-    TraceRecordHeader,
 };
 use crate::utils::ctl_code;
 use core::mem::MaybeUninit;
-pub use messages::{AddressFilterMode, AddressFilterRangeResponse, NUM_TRIES_UNLIMITED};
+pub use messages::{
+    AddressFilterMode, AddressFilterRangeResponse, NUM_TRIES_UNLIMITED, TraceRecordHeader,
+};
 pub use option::{IptOption, MatchSettings, RingFilter, TimingMode, TraceMode};
 use windows::Win32::Foundation::{ERROR_INVALID_DATA, HANDLE};
 use windows::Win32::Storage::FileSystem::{
@@ -126,6 +127,7 @@ impl Ipt {
                 .cast::<GetTraceResponseHeader>()
                 .is_aligned()
         );
+        debug_assert!(out.inner.len() >= size_of::<GetTraceResponseHeader>());
         let header = unsafe {
             out.inner
                 .as_ptr()
@@ -152,10 +154,12 @@ impl Ipt {
     }
 
     /// Persists `ipt_option` to the driver's service registry key and  immediately starts
-    /// system-wide/per-core tracing with it. Requires `ipt_option.ring_filter()` to be one of the
-    /// `..._SYSTEM_WIDE` values, and admin rights to write the service key. `num_tries` is the
-    /// watchdog's retry-attempt budget, clamped to at most `8` (use [`NUM_TRIES_UNLIMITED`] for no
-    /// limit); `ttl_seconds` auto-stops tracing that many seconds after being armed.
+    /// system-wide/per-core tracing with it. Requires `ipt_option`'s ring filter to be one of the
+    /// system-wide values ([`RingFilter::UserSystemWide`], [`RingFilter::KernelSystemWide`],
+    /// [`RingFilter::KernelUserSystemWide`]), and admin rights to write the service key.
+    /// `num_tries` is the watchdog's retry-attempt budget, clamped to at most `8` (use
+    /// [`NUM_TRIES_UNLIMITED`] for no limit); `ttl_seconds` auto-stops tracing that many seconds
+    /// after being armed.
     pub fn set_system_wide_tracing_option(
         &self,
         ipt_option: IptOption,
@@ -173,8 +177,9 @@ impl Ipt {
     /// auto-starts tracing whenever a process with that image name is created.
     /// `image_name`/`second_string` are UTF-16 code units (no trailing NUL required). `num_tries`/
     /// `ttl_seconds` are the same watchdog settings as
-    /// [`Ipt::set_system_wide_tracing_option`]; `ipt_option.ring_filter()`
-    /// must be one of the per-image values instead of the system-wide ones.
+    /// [`Ipt::set_system_wide_tracing_option`]; `ipt_option`'s ring filter must be one of the
+    /// per-image values ([`RingFilter::User`], [`RingFilter::Kernel`],
+    /// [`RingFilter::KernelUser`]) instead of the system-wide ones.
     pub fn set_per_image_tracing_option(
         &self,
         ipt_option: IptOption,

@@ -3,7 +3,6 @@
 use arbitrary_int::traits::Integer;
 use arbitrary_int::{u3, u4};
 use bitbybit::bitfield;
-use strum::FromRepr;
 
 /// Options to be supplied by the caller when starting a trace
 /// (`StartProcessTrace`/`StartProcessTraceEx`), echoed back by
@@ -186,7 +185,7 @@ impl IptOption {
 const MAX_U4: u8 = u4::MAX.value();
 
 /// Where captured trace data is written.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, FromRepr)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[repr(u8)]
 pub enum TraceMode {
@@ -199,8 +198,18 @@ pub enum TraceMode {
     File = 2,
 }
 
+impl TraceMode {
+    const fn from_repr(repr: u8) -> Option<Self> {
+        match repr {
+            1 => Some(Self::Buffer),
+            2 => Some(Self::File),
+            _ => None,
+        }
+    }
+}
+
 /// Which extra timing packets are generated beyond the default TSC packets.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, FromRepr)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[repr(u8)]
 pub enum TimingMode {
@@ -211,6 +220,17 @@ pub enum TimingMode {
     Mtc = 1,
     /// MTC and CYC packets enabled.
     MtcCyc = 2,
+}
+
+impl TimingMode {
+    const fn from_repr(repr: u8) -> Option<Self> {
+        match repr {
+            0 => Some(Self::Off),
+            1 => Some(Self::Mtc),
+            2 => Some(Self::MtcCyc),
+            _ => None,
+        }
+    }
 }
 
 /// Which identity the driver groups auto-started traces under.
@@ -227,7 +247,7 @@ pub enum TimingMode {
 /// [`Ipt::set_system_wide_tracing_option`](crate::Ipt::set_system_wide_tracing_option)). A live
 /// start by handle never builds a session key: file mode rejects a non-`None` value outright, and
 /// buffer mode stores it but never acts on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, FromRepr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 #[repr(u8)]
 pub enum MatchSettings {
@@ -243,10 +263,21 @@ pub enum MatchSettings {
     PackageIdentity = 3,
 }
 
+impl MatchSettings {
+    const fn from_repr(repr: u8) -> Option<Self> {
+        match repr {
+            0 => Some(Self::None),
+            1 => Some(Self::ImageName),
+            3 => Some(Self::PackageIdentity),
+            _ => None,
+        }
+    }
+}
+
 /// Which privilege rings are traced (`IA32_RTIT_CTL.OS`/`.User`). Two parallel encodings exist
 /// depending on which API surface consumes the option; using the wrong half for the wrong opcode
 /// is rejected by the driver.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, FromRepr)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[repr(u8)]
 pub enum RingFilter {
@@ -265,6 +296,20 @@ pub enum RingFilter {
     KernelSystemWide = 4,
     /// Kernel and user mode (system-wide encoding). Requires `SeDebugPrivilege`.
     KernelUserSystemWide = 5,
+}
+
+impl RingFilter {
+    const fn from_repr(repr: u8) -> Option<Self> {
+        match repr {
+            0 => Some(Self::User),
+            1 => Some(Self::Kernel),
+            2 => Some(Self::KernelUser),
+            3 => Some(Self::UserSystemWide),
+            4 => Some(Self::KernelSystemWide),
+            5 => Some(Self::KernelUserSystemWide),
+            _ => None,
+        }
+    }
 }
 
 /// The 64-bit option word as the driver reads and writes it.
