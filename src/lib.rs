@@ -447,9 +447,26 @@ impl TraceBuffer {
         self.inner.capacity() as u64
     }
 
+    /// Bytes of trace data currently held by this buffer.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Returns `true` if this buffer holds no trace data.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
     /// Grows the buffer to hold at least `capacity` more bytes than it currently holds.
     pub fn reserve(&mut self, capacity: u64) {
         self.inner.reserve(capacity as usize)
+    }
+
+    /// Discards the trace data held by this buffer, keeping its allocated capacity.
+    pub fn clear(&mut self) {
+        self.inner.clear()
     }
 
     /// Iterates the per-thread `(header, raw Intel PT trace)`
