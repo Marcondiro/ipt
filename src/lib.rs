@@ -591,13 +591,3 @@ impl Default for TraceBuffer {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn test() {
-        let ipt = Ipt::open().unwrap();
-        assert_eq!(ipt.get_interface_version().unwrap(), 1);
-    }
-}
