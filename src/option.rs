@@ -20,9 +20,6 @@ pub struct IptOption {
     buffer_size_exp: u8,
     match_settings: MatchSettings,
     inherit_to_children: bool,
-    /// Controls `IA32_RTIT_CTL.OS`/`.User`. There are two parallel encodings depending on
-    /// which API surface is setting it: using the wrong half for the wrong opcode is rejected.
-    /// Kernel-inclusive values require `SeDebugPrivilege`.
     ring_filter: RingFilter,
 }
 

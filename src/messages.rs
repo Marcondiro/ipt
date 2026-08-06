@@ -2,7 +2,7 @@
 //! Not part of the public API.
 //!
 //! Every request is a single, fixed 48-byte [`Request`] value — 16-byte header plus a
-//! `RequestPayload` union — built through one of `Request`'s  constructor functions, one per
+//! `RequestPayload` union — built through one of `Request`'s constructor functions, one per
 //! opcode, named after the `RequestType` variant.
 //!
 //! One opcode does not fit this shape: `SetPerImageTracingOption` (opcode 4)
@@ -28,14 +28,14 @@ pub const NUM_TRIES_UNLIMITED: u32 = 0xFEDC_BA98;
 pub struct Request {
     /// Protocol version. Must be exactly [`Request::VERSION`].
     /// Any other value is rejected with `STATUS_INVALID_DEVICE_REQUEST`.
-    version: (u32, u32),
+    version: [u32; 2],
     request_type: RequestType,
     _reserved: u32,
     payload: RequestPayload,
 }
 
 impl Request {
-    const VERSION: (u32, u32) = (1, 0);
+    const VERSION: [u32; 2] = [1, 0];
 
     #[must_use]
     const fn new(request_type: RequestType, payload: RequestPayload) -> Self {
@@ -271,7 +271,7 @@ pub union Response {
     pub interface_version: u16,
     pub trace_buffer_size: TraceBufferSizeResponse,
     /// `PauseThreadTrace`/`ResumeThreadTrace` (opcodes 7/8).
-    pub pause_state: PreviouslyPausedResponse,
+    pub pause_state: PreviouslyEnabledResponse,
     /// `QueryProcessTraceConfiguration` (opcode 9).
     pub trace_config: IptOptionResponse,
     /// `QuerySystemWideTracingState` (opcode 10).
@@ -280,6 +280,16 @@ pub union Response {
     pub trace_stop_entered: TraceStopRangeEnteredResponse,
     /// Minimum `OutputBufferLength` required by every message.
     _pad: [u8; 24],
+}
+
+impl Response {
+    /// The raw response bytes, for inspecting a field before decoding it into a type that cannot
+    /// represent every bit pattern (e.g. [`AddressFilterMode`]).
+    pub(crate) const fn as_bytes(&self) -> &[u8] {
+        // SAFETY: `_pad` is the union's largest variant and every variant is made of integers and
+        // `#[repr(u32)]` enums, so any of them is valid to read back as bytes.
+        unsafe { &self._pad }
+    }
 }
 
 #[repr(C)]
@@ -317,19 +327,20 @@ impl GetTraceBuffer {
 /// one per thread.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GetTraceResponseHeader {
     /// Echoed `GetTraceBuffer::trace_version`, always [`TRACE_VERSION`].
     pub trace_version: u16,
-    /// Always `1`, it is not very clear the purpose of this field.
-    pub unknown: u16,
+    /// Version tag of the response format itself, separate from `trace_version`. Always
+    /// [`GetTraceResponseHeader::RESPONSE_VERSION_EXPECTED`].
+    pub response_version: u16,
     /// Total payload bytes actually copied after this header (i.e. the combined size of all
     /// [`TraceRecordHeader`]s and their packet data that follow).
     pub bytes_written: u32,
-    _private: (),
 }
 
 impl GetTraceResponseHeader {
-    pub const UNKNOWN_EXPECTED: u16 = 1;
+    pub const RESPONSE_VERSION_EXPECTED: u16 = 1;
 }
 
 /// Per-thread record header inside a `GetTraceBuffer` response, immediately followed by
@@ -402,7 +413,9 @@ impl SetPerImageTracingOption {
         image_name: &[u16],
         second_string: Option<&[u16]>,
     ) -> Vec<u8> {
-        let capacity = 36 + image_name.len() * 2 + second_string.map_or(0, <[u16]>::len) * 2;
+        let header_size = size_of::<Request>() - size_of::<RequestPayload>() + size_of::<Self>();
+        let capacity =
+            header_size + image_name.len() * 2 + second_string.map_or(0, <[u16]>::len) * 2;
         let mut out = Vec::with_capacity(capacity);
 
         assert!(!image_name.is_empty(), "image_name must not be empty");
@@ -423,17 +436,14 @@ impl SetPerImageTracingOption {
             second_string_length,
         };
         let request = Request {
-            version: (1, 0),
+            version: Request::VERSION,
             request_type: RequestType::SetPerImageTracingOption,
             _reserved: 0,
             payload: request_payload.into(),
         };
 
         out.extend_from_slice(unsafe {
-            slice::from_raw_parts(
-                (&raw const request).cast(),
-                size_of::<Request>() - size_of::<RequestPayload>() + size_of::<Self>(),
-            )
+            slice::from_raw_parts((&raw const request).cast(), header_size)
         });
 
         out.extend(image_name.iter().flat_map(|c| c.to_ne_bytes()));
@@ -482,13 +492,14 @@ impl StartProcessTraceEx {
     }
 }
 
-/// Response to `PauseThreadTrace` and `ResumeThreadTrace` the thread's pause state *before* this
-/// call took effect.
+/// Response to `PauseThreadTrace` and `ResumeThreadTrace`: the thread's trace-enable state
+/// *before* this call took effect.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PreviouslyPausedResponse {
-    /// Non-zero if the thread was already paused.
-    pub previously_paused: u8,
+pub struct PreviouslyEnabledResponse {
+    /// `IA32_RTIT_CTL.TraceEn` (MSR `0x570` bit 0) as it was before the call: non-zero if the
+    /// thread was actively tracing, i.e. *not* paused.
+    pub previously_enabled: u8,
 }
 
 /// Response to `QueryProcessTraceConfiguration`.
@@ -521,6 +532,22 @@ pub enum AddressFilterMode {
     Filter = 1,
     /// Branching execution into this range hardware-stops tracing
     TraceStop = 2,
+}
+
+impl AddressFilterMode {
+    /// Decodes a raw `mode` word as the driver reports it, returning [`None`] for the reserved
+    /// `IA32_RTIT_CTL.ADDRn_CFG` encodings `3..=15`.
+    ///
+    /// `pub(crate)` because [`AddressFilterMode`] is re-exported from the crate root, so an
+    /// inherent `pub fn` would become public API.
+    pub(crate) const fn from_repr(repr: u32) -> Option<Self> {
+        match repr {
+            0 => Some(Self::Disabled),
+            1 => Some(Self::Filter),
+            2 => Some(Self::TraceStop),
+            _ => None,
+        }
+    }
 }
 
 #[repr(C)]
@@ -604,6 +631,19 @@ mod tests {
     }
 
     #[test]
+    fn message_sizes_match_driver_minimums() {
+        // The driver rejects a request or response buffer smaller than these with
+        // STATUS_INVALID_PARAMETER.
+        assert_eq!(size_of::<Request>(), 0x30);
+        assert_eq!(size_of::<Response>(), 0x18);
+    }
+
+    #[test]
+    fn trace_record_header_size() {
+        assert_eq!(size_of::<TraceRecordHeader>(), 28);
+    }
+
+    #[test]
     fn get_trace_buffer_layout() {
         assert_eq!(offset_of!(GetTraceBuffer, trace_version), 0);
         assert_eq!(offset_of!(GetTraceBuffer, process_handle), 8);
@@ -654,8 +694,7 @@ mod tests {
             Some(&second_string),
         );
 
-        println!("out: {:x?}", out);
-        // assert_eq!(out.len(), 36 + 6 + 4);
+        assert_eq!(out.len(), 36 + 6 + 4);
         assert_eq!(u32::from_ne_bytes(out[0..4].try_into().unwrap()), 1); // version.0
         assert_eq!(u32::from_ne_bytes(out[4..8].try_into().unwrap()), 0); // version.1
         assert_eq!(u32::from_ne_bytes(out[8..12].try_into().unwrap()), 4); // SetPerImageTracingOption opcode

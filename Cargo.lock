@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "ipt"
-version = "0.2.0-beta2"
+version = "0.2.0-beta3"
 dependencies = [
  "arbitrary-int",
  "bitbybit",

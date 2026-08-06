@@ -15,7 +15,7 @@
 //!
 //! # Stability
 //!
-//! `ipt.sys` is an internal OS component, not a supported public API. Its  shape can change between
+//! `ipt.sys` is an internal OS component, not a supported public API. Its shape can change between
 //! Windows builds without notice. Treat this crate as best effort, only Microsoft & friends know
 //! how stable this really is.
 
@@ -105,6 +105,12 @@ impl Ipt {
     /// [`TraceBuffer::iter`]. Size `out` using [`Ipt::get_trace_buffer_size`] first, a too-small
     /// buffer is likely to raise an error (`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL`)
     /// even though the driver may have partially filled it.
+    ///
+    /// # Errors
+    /// On error `out`'s contents are garbage: its bytes may have been partially overwritten with a
+    /// truncated response while its length still describes whatever it held before the call, so
+    /// [`TraceBuffer::iter`] would walk a mix of stale and new data. [`TraceBuffer::clear`] it
+    /// before reusing it.
     pub fn get_trace_buffer(
         &self,
         process_handle: HANDLE,
@@ -117,10 +123,18 @@ impl Ipt {
             out.inner.as_mut_ptr().cast(),
             out.inner.capacity().try_into().unwrap_or(u32::MAX),
         )?;
-        debug_assert!(out_size as usize <= out.inner.capacity());
-        // SAFETY: Windows driver should not overflow user buffer
+        assert!(
+            out_size as usize <= out.inner.capacity(),
+            "driver reported writing {out_size} bytes into a {} byte buffer",
+            out.inner.capacity()
+        );
+        // SAFETY: the driver wrote `out_size` bytes, asserted above to be within capacity.
         unsafe { out.inner.set_len(out_size as usize) };
 
+        // `inner` is a `Vec<u8>`, so its alignment is only guaranteed to be 1, while
+        // `GetTraceResponseHeader` (and `TraceRecordHeader`, see `TraceBufferIter::next`) needs 4.
+        // On x86_64 and with current allocator it is not an issue, so this holds in practice; the
+        // assert is here to catch it if that ever stops being true.
         debug_assert!(
             out.inner
                 .as_ptr()
@@ -137,11 +151,11 @@ impl Ipt {
         debug_assert_eq!(header.trace_version, TRACE_VERSION);
         #[cfg(feature = "log")]
         {
-            if header.unknown != GetTraceResponseHeader::UNKNOWN_EXPECTED {
+            if header.response_version != GetTraceResponseHeader::RESPONSE_VERSION_EXPECTED {
                 log::warn!(
-                    "Trace header field `unknown` has an unexpected value {}, expected: {} ",
-                    header.unknown,
-                    GetTraceResponseHeader::UNKNOWN_EXPECTED
+                    "Trace header field `response_version` has an unexpected value {}, expected: {}",
+                    header.response_version,
+                    GetTraceResponseHeader::RESPONSE_VERSION_EXPECTED
                 );
             }
         }
@@ -153,7 +167,7 @@ impl Ipt {
         Ok(())
     }
 
-    /// Persists `ipt_option` to the driver's service registry key and  immediately starts
+    /// Persists `ipt_option` to the driver's service registry key and immediately starts
     /// system-wide/per-core tracing with it. Requires `ipt_option`'s ring filter to be one of the
     /// system-wide values ([`RingFilter::UserSystemWide`], [`RingFilter::KernelSystemWide`],
     /// [`RingFilter::KernelUserSystemWide`]), and admin rights to write the service key.
@@ -238,22 +252,26 @@ impl Ipt {
         Ok(())
     }
 
-    /// Suspends PT recording for `thread_handle` without discarding its  buffer or configuration.
-    /// Returns whether it was already paused before this call.
+    /// Suspends PT recording for `thread_handle` without discarding its buffer or configuration.
+    ///
+    /// Returns whether the thread was actively tracing before this call, i.e. whether this call
+    /// actually paused it; `false` means it was already paused and this was a no-op.
     pub fn pause_thread_trace(&self, thread_handle: HANDLE) -> windows::core::Result<bool> {
         let request = Request::pause_thread_trace(thread_handle);
         let (response, response_size) = self.send_ioctl(METHOD_BUFFERED, &request)?;
         debug_assert_eq!(response_size as usize, size_of::<Response>());
-        Ok(unsafe { response.pause_state.previously_paused } != 0)
+        Ok(unsafe { response.pause_state.previously_enabled } != 0)
     }
 
-    /// Mirror of [`Ipt::pause_thread_trace`]. Returns whether the thread was already paused before
-    /// this call (i.e. this was a no-op).
+    /// Mirror of [`Ipt::pause_thread_trace`].
+    ///
+    /// Returns whether the thread was already tracing before this call, i.e. whether this was a
+    /// no-op; `false` means it was paused and this call resumed it.
     pub fn resume_thread_trace(&self, thread_handle: HANDLE) -> windows::core::Result<bool> {
         let request = Request::resume_thread_trace(thread_handle);
         let (response, response_size) = self.send_ioctl(METHOD_BUFFERED, &request)?;
         debug_assert_eq!(response_size as usize, size_of::<Response>());
-        Ok(unsafe { response.pause_state.previously_paused } != 0)
+        Ok(unsafe { response.pause_state.previously_enabled } != 0)
     }
 
     /// The [`IptOption`] `process_handle` was started with. An echo of the start-time
@@ -328,6 +346,22 @@ impl Ipt {
         let request = Request::query_thread_address_filter_range(thread_handle, range_index);
         let (response, response_size) = self.send_ioctl(METHOD_BUFFERED, &request)?;
         debug_assert_eq!(response_size as usize, size_of::<Response>());
+        // The driver rejects a `mode` above `2` when *programming* a range, but this query returns
+        // the raw 4-bit `IA32_RTIT_CTL.ADDRn_CFG` field, whose reserved encodings it does not
+        // filter. Reject those before they reach the fieldless `AddressFilterMode`.
+        // This is most likely unnecessary, just to stay on the safe side.
+        if AddressFilterMode::from_repr(u32::from_ne_bytes(
+            response.as_bytes()[0..size_of::<AddressFilterMode>()]
+                .try_into()
+                .unwrap(),
+        ))
+        .is_none()
+        {
+            return Err(Error::new(
+                ERROR_INVALID_DATA.to_hresult(),
+                "driver reported a reserved address filter mode",
+            ));
+        }
         Ok(unsafe { response.address_filter_range })
     }
 
@@ -366,14 +400,16 @@ impl Ipt {
         input_size: u32,
     ) -> windows::core::Result<Response> {
         let mut response = MaybeUninit::<Response>::uninit();
-        let out_size = self.send_ioctl_raw(
+        // `SetPerImageTracingOption` is the one opcode that reports a written length of `0` rather
+        // than the full response size, so the length is not checked here and the response itself
+        // must not be read.
+        self.send_ioctl_raw(
             ioctl_method,
             input,
             input_size,
             response.as_mut_ptr().cast(),
             size_of::<Response>() as u32,
         )?;
-        debug_assert_eq!(out_size as usize, size_of::<Response>());
         Ok(unsafe { response.assume_init() })
     }
 
@@ -465,6 +501,10 @@ impl TraceBuffer {
     }
 
     /// Grows the buffer to hold at least `capacity` more bytes than it currently holds.
+    ///
+    /// Note that [`Ipt::get_trace_buffer`] fills from [`TraceBuffer::capacity`], not from
+    /// [`TraceBuffer::len`], so calling this on a buffer that still holds a previous trace
+    /// over-allocates by that trace's length. [`TraceBuffer::clear`] first to avoid it.
     pub fn reserve(&mut self, capacity: u64) {
         self.inner.reserve(capacity as usize)
     }
@@ -504,19 +544,43 @@ impl<'a> Iterator for TraceBufferIter<'a> {
     type Item = (&'a TraceRecordHeader, &'a [u8]);
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.buffer.inner.len() < self.i + size_of::<TraceRecordHeader>() {
+        let remaining = self.buffer.inner.len().saturating_sub(self.i);
+        if remaining < size_of::<TraceRecordHeader>() {
+            #[cfg(feature = "log")]
+            if remaining != 0 {
+                log::warn!(
+                    "Trace buffer ends with {remaining} trailing bytes, too few for a {} byte \
+                     record header; the response is truncated",
+                    size_of::<TraceRecordHeader>()
+                );
+            }
             return None;
         }
 
         let header_ptr = self.buffer.inner[self.i..self.i + size_of::<TraceRecordHeader>()]
             .as_ptr()
             .cast::<TraceRecordHeader>();
-        self.i += size_of::<TraceRecordHeader>();
+        // See the alignment note in `Ipt::get_trace_buffer`.
         debug_assert!(header_ptr.is_aligned());
         let header = unsafe { header_ptr.as_ref_unchecked() };
 
-        let data = &self.buffer.inner[self.i..self.i + header.payload_length as usize];
-        self.i += header.payload_length as usize;
+        // `payload_length` comes from the driver and is not implied by the buffer's length: a
+        // `STATUS_BUFFER_OVERFLOW` response has records copied only partially.
+        let payload_length = header.payload_length as usize;
+        let payload_start = self.i + size_of::<TraceRecordHeader>();
+        if self.buffer.inner.len() - payload_start < payload_length {
+            #[cfg(feature = "log")]
+            log::warn!(
+                "Trace record for thread {} claims a {payload_length} byte payload but only {} \
+                 bytes remain; the response is truncated",
+                { header.thread_id },
+                self.buffer.inner.len() - payload_start
+            );
+            return None;
+        }
+
+        self.i = payload_start + payload_length;
+        let data = &self.buffer.inner[payload_start..self.i];
 
         Some((header, data))
     }
