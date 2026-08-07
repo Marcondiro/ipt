@@ -131,22 +131,25 @@ impl Ipt {
         // SAFETY: the driver wrote `out_size` bytes, asserted above to be within capacity.
         unsafe { out.inner.set_len(out_size as usize) };
 
+        // `out_size` comes from the driver, and the header is read below, so this is a real check
+        // rather than a `debug_assert!`: a response too short to hold the header would otherwise
+        // read past the initialized part of `inner` in release builds.
+        if out.inner.len() < size_of::<GetTraceResponseHeader>() {
+            return Err(Error::new(
+                ERROR_INVALID_DATA.to_hresult(),
+                "driver reported a response shorter than a trace response header",
+            ));
+        }
         // `inner` is a `Vec<u8>`, so its alignment is only guaranteed to be 1, while
         // `GetTraceResponseHeader` (and `TraceRecordHeader`, see `TraceBufferIter::next`) needs 4.
-        // On x86_64 and with current allocator it is not an issue, so this holds in practice; the
-        // assert is here to catch it if that ever stops being true.
-        debug_assert!(
-            out.inner
-                .as_ptr()
-                .cast::<GetTraceResponseHeader>()
-                .is_aligned()
-        );
-        debug_assert!(out.inner.len() >= size_of::<GetTraceResponseHeader>());
+        // Read it unaligned instead of relying on the allocator happening to over-align.
+        // SAFETY: `inner` was just checked to hold at least `size_of::<GetTraceResponseHeader>()`
+        // initialized bytes, and the read is unaligned so `inner`'s alignment of 1 is enough.
         let header = unsafe {
             out.inner
                 .as_ptr()
                 .cast::<GetTraceResponseHeader>()
-                .as_ref_unchecked()
+                .read_unaligned()
         };
         debug_assert_eq!(header.trace_version, TRACE_VERSION);
         #[cfg(feature = "log")]
@@ -400,9 +403,6 @@ impl Ipt {
         input_size: u32,
     ) -> windows::core::Result<Response> {
         let mut response = MaybeUninit::<Response>::uninit();
-        // `SetPerImageTracingOption` is the one opcode that reports a written length of `0` rather
-        // than the full response size, so the length is not checked here and the response itself
-        // must not be read.
         self.send_ioctl_raw(
             ioctl_method,
             input,
