@@ -527,6 +527,7 @@ pub struct SystemWideTracingStateResponse {
 /// One IP-filtering range's mode, as used by the `ConfigureThreadAddressFilterRange` request's
 /// `mode`.
 #[repr(u32)]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddressFilterMode {
     /// Range is not active.

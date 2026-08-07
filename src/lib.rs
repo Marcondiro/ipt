@@ -19,7 +19,7 @@
 //! Windows builds without notice. Treat this crate as best effort, only Microsoft & friends know
 //! how stable this really is.
 
-#![cfg(target_os = "windows")]
+#![cfg(all(target_os = "windows", target_arch = "x86_64"))]
 
 mod messages;
 mod option;
@@ -29,6 +29,7 @@ use crate::messages::{
     GetTraceResponseHeader, Request, Response, SetPerImageTracingOption, TRACE_VERSION,
 };
 use crate::utils::ctl_code;
+use core::iter::FusedIterator;
 use core::mem::MaybeUninit;
 pub use messages::{
     AddressFilterMode, AddressFilterRangeResponse, NUM_TRIES_UNLIMITED, TraceRecordHeader,
@@ -105,44 +106,52 @@ impl Ipt {
     /// [`TraceBuffer::iter`]. Size `out` using [`Ipt::get_trace_buffer_size`] first, a too-small
     /// buffer is likely to raise an error (`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL`)
     /// even though the driver may have partially filled it.
+    /// Whatever [`Ipt::get_trace_buffer_size`] reports (it can be as low as `8`), `out` needs at
+    /// least 24 bytes of capacity, or the driver rejects the call with `STATUS_INVALID_PARAMETER`.
     ///
     /// # Errors
-    /// On error `out`'s contents are garbage: its bytes may have been partially overwritten with a
-    /// truncated response while its length still describes whatever it held before the call, so
-    /// [`TraceBuffer::iter`] would walk a mix of stale and new data. [`TraceBuffer::clear`] it
-    /// before reusing it.
+    /// `out` is left describing exactly what the driver wrote whether this returns `Ok` or `Err`,
+    /// so it is always safe to iterate afterwards.
+    ///
+    /// The error worth handling is `STATUS_BUFFER_OVERFLOW` (surfaced as `ERROR_MORE_DATA`):
+    /// `out` was too small for the whole response, but the records that did fit are complete and
+    /// `out` holds them.
+    ///
+    /// `STATUS_BUFFER_TOO_SMALL` (`ERROR_INSUFFICIENT_BUFFER`) means the driver wrote nothing at
+    /// all; `out` ends up empty.
     pub fn get_trace_buffer(
         &self,
         process_handle: HANDLE,
         out: &mut TraceBuffer,
     ) -> windows::core::Result<()> {
         let request = Request::get_trace_buffer(process_handle);
-        let out_size = self.send_ioctl_raw_out(
+        out.inner.clear();
+        let (result, out_size) = self.send_ioctl_raw_out(
             METHOD_OUT_DIRECT,
             &request,
             out.inner.as_mut_ptr().cast(),
             out.inner.capacity().try_into().unwrap_or(u32::MAX),
-        )?;
+        );
         assert!(
             out_size as usize <= out.inner.capacity(),
             "driver reported writing {out_size} bytes into a {} byte buffer",
             out.inner.capacity()
         );
-        // SAFETY: the driver wrote `out_size` bytes, asserted above to be within capacity.
-        unsafe { out.inner.set_len(out_size as usize) };
 
-        // `out_size` comes from the driver, and the header is read below, so this is a real check
-        // rather than a `debug_assert!`: a response too short to hold the header would otherwise
-        // read past the initialized part of `inner` in release builds.
-        if out.inner.len() < size_of::<GetTraceResponseHeader>() {
+        if (out_size as usize) < size_of::<GetTraceResponseHeader>() {
+            result?;
             return Err(Error::new(
                 ERROR_INVALID_DATA.to_hresult(),
                 "driver reported a response shorter than a trace response header",
             ));
         }
-        // `inner` is a `Vec<u8>`, so its alignment is only guaranteed to be 1, while
-        // `GetTraceResponseHeader` (and `TraceRecordHeader`, see `TraceBufferIter::next`) needs 4.
-        // Read it unaligned instead of relying on the allocator happening to over-align.
+
+        // SAFETY: the driver wrote `out_size` bytes, asserted above to be within capacity.
+        // Done before propagating `result` so that a `STATUS_BUFFER_OVERFLOW` response, which is
+        // truncated but valid, stays iterable instead of being thrown away.
+        // A hard failure reports `0` bytes, which empties `out` rather than leaving a stale trace.
+        unsafe { out.inner.set_len(out_size as usize) };
+
         // SAFETY: `inner` was just checked to hold at least `size_of::<GetTraceResponseHeader>()`
         // initialized bytes, and the read is unaligned so `inner`'s alignment of 1 is enough.
         let header = unsafe {
@@ -167,7 +176,7 @@ impl Ipt {
             out_size as usize - size_of::<GetTraceResponseHeader>()
         );
 
-        Ok(())
+        result
     }
 
     /// Persists `ipt_option` to the driver's service registry key and immediately starts
@@ -386,13 +395,14 @@ impl Ipt {
         request: &Request,
     ) -> windows::core::Result<(Response, u32)> {
         let mut response = MaybeUninit::<Response>::uninit();
-        let out_size = self.send_ioctl_raw(
+        let (result, out_size) = self.send_ioctl_raw(
             ioctl_method,
             (&raw const *request).cast(),
             size_of::<Request>() as u32,
             response.as_mut_ptr().cast(),
             size_of::<Response>() as u32,
-        )?;
+        );
+        result?;
         Ok((unsafe { response.assume_init() }, out_size))
     }
 
@@ -409,7 +419,8 @@ impl Ipt {
             input_size,
             response.as_mut_ptr().cast(),
             size_of::<Response>() as u32,
-        )?;
+        )
+        .0?;
         Ok(unsafe { response.assume_init() })
     }
 
@@ -419,7 +430,7 @@ impl Ipt {
         request: &Request,
         out: *mut core::ffi::c_void,
         out_capacity: u32,
-    ) -> windows::core::Result<u32> {
+    ) -> (windows::core::Result<()>, u32) {
         self.send_ioctl_raw(
             ioctl_method,
             (&raw const *request).cast(),
@@ -429,6 +440,9 @@ impl Ipt {
         )
     }
 
+    /// Returns the outcome and the number of bytes the driver wrote, separately: the byte count
+    /// stays meaningful when the call fails, which is what lets `GetTraceBuffer` keep the partial
+    /// response a `STATUS_BUFFER_OVERFLOW` leaves behind.
     fn send_ioctl_raw(
         &self,
         ioctl_method: u32,
@@ -436,11 +450,11 @@ impl Ipt {
         input_size: u32,
         out: *mut core::ffi::c_void,
         out_capacity: u32,
-    ) -> windows::core::Result<u32> {
+    ) -> (windows::core::Result<()>, u32) {
         let ioctl = ctl_code(FILE_DEVICE_UNKNOWN, 1, ioctl_method, FILE_ANY_ACCESS);
         let mut out_size = 0;
 
-        unsafe {
+        let result = unsafe {
             DeviceIoControl(
                 *self.ipt_handle,
                 ioctl,
@@ -451,9 +465,9 @@ impl Ipt {
                 Some(&raw mut out_size),
                 None,
             )
-        }?;
+        };
 
-        Ok(out_size)
+        (result, out_size)
     }
 }
 
@@ -585,6 +599,8 @@ impl<'a> Iterator for TraceBufferIter<'a> {
         Some((header, data))
     }
 }
+
+impl<'a> FusedIterator for TraceBufferIter<'a> {}
 
 impl Default for TraceBuffer {
     fn default() -> Self {
