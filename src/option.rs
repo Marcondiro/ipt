@@ -279,13 +279,13 @@ impl MatchSettings {
 #[repr(u8)]
 pub enum RingFilter {
     /// User-mode only. Valid for `SetPerImageTracingOption` (opcode 4) and live per-process start
-    /// (`StartProcessTrace`/`StartProcessTraceEx`, opcodes 5/16).
+    /// (`StartProcessTrace`/`StartProcessTraceEx`, opcodes 5/16). The only value file mode
+    /// accepts.
     #[default]
     User = 0,
     /// Kernel-mode only (per-image/live-start encoding). Requires `SeDebugPrivilege`.
     Kernel = 1,
-    /// Kernel and user mode (per-image/live-start encoding). Requires `SeDebugPrivilege`. The only
-    /// value file mode accepts.
+    /// Kernel and user mode (per-image/live-start encoding). Requires `SeDebugPrivilege`.
     KernelUser = 2,
     /// User-mode only. Valid for `SetSystemWideTracingOption` (opcode 3) only.
     UserSystemWide = 3,

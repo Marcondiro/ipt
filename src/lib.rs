@@ -231,7 +231,7 @@ impl Ipt {
     /// ([`TraceMode::File`]), continuously flushing to `trace_file_handle` instead of the in-memory
     /// buffer. `trace_file_handle` is ignored in buffer mode; in file mode it must be an
     /// already-open, write-capable file handle, and `ipt_option` must additionally have its ring
-    /// filter set to exactly [`RingFilter::KernelUser`], match settings left at
+    /// filter set to exactly [`RingFilter::User`], match settings left at
     /// [`MatchSettings::None`], `inherit_to_children` unset, and a non-zero buffer size exponent.
     pub fn start_process_trace_ex(
         &self,
