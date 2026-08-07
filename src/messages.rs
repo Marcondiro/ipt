@@ -414,9 +414,7 @@ impl SetPerImageTracingOption {
         second_string: Option<&[u16]>,
     ) -> Vec<u8> {
         let header_size = size_of::<Request>() - size_of::<RequestPayload>() + size_of::<Self>();
-        let capacity =
-            header_size + image_name.len() * 2 + second_string.map_or(0, <[u16]>::len) * 2;
-        let mut out = Vec::with_capacity(capacity);
+        let mut out = Vec::new();
 
         assert!(!image_name.is_empty(), "image_name must not be empty");
         let image_name_length = u16::try_from(image_name.len() * 2)
@@ -453,6 +451,11 @@ impl SetPerImageTracingOption {
                 .iter()
                 .flat_map(|c| c.to_ne_bytes()),
         );
+
+        // The driver rejects any request shorter than a fixed-size [`Request`] before it even
+        // looks at the opcode, so a short image name has to be padded up to that floor. Both
+        // strings are located from the header's explicit length fields, so the tail is ignored.
+        out.extend_from_slice(&vec![0; size_of::<Request>().saturating_sub(out.len())]);
 
         out
     }
@@ -694,7 +697,7 @@ mod tests {
             Some(&second_string),
         );
 
-        assert_eq!(out.len(), 36 + 6 + 4);
+        assert!(out.len() >= 0x30);
         assert_eq!(u32::from_ne_bytes(out[0..4].try_into().unwrap()), 1); // version.0
         assert_eq!(u32::from_ne_bytes(out[4..8].try_into().unwrap()), 0); // version.1
         assert_eq!(u32::from_ne_bytes(out[8..12].try_into().unwrap()), 4); // SetPerImageTracingOption opcode
