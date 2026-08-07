@@ -70,10 +70,10 @@ impl Ipt {
         .map(|h| Self {
             ipt_handle: unsafe { Owned::new(h) },
         })
-        .inspect_err(|e| {
+        .inspect_err(|_e| {
             #[cfg(feature = "log")]
             log::error!(
-                "Failed to open IPT device: {e};\nMake sure the ipt service is running with\
+                "Failed to open IPT device: {_e};\nMake sure the ipt service is running with\
                 `sc start ipt` from an admin shell."
             );
         })

@@ -340,6 +340,7 @@ pub struct GetTraceResponseHeader {
 }
 
 impl GetTraceResponseHeader {
+    #[cfg(feature = "log")]
     pub const RESPONSE_VERSION_EXPECTED: u16 = 1;
 }
 
